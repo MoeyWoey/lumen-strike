@@ -261,7 +261,23 @@ function runDetect(){
 }
 
 // ---------- orientation (for practice drones) ----------
-function onOrient(e){ if(e.alpha==null) return; S.hasOrient=true; S.yaw=e.alpha; S.pitch=(e.beta||90)-90; }
+// Work out where the rear camera points from the full rotation (alpha, beta, gamma).
+// Reading alpha/beta directly breaks when the phone is upright (beta near 90): alpha jumps around (gimbal lock).
+const camDir=[0,1,0];
+function onOrient(e){
+  if(e.alpha==null) return;
+  const r=Math.PI/180, a=e.alpha*r, b=(e.beta||0)*r, g=(e.gamma||0)*r;
+  const cA=Math.cos(a), sA=Math.sin(a), cB=Math.cos(b), sB=Math.sin(b), cG=Math.cos(g), sG=Math.sin(g);
+  // rear camera = device -Z axis in world coords (x east, y north, z up)
+  const f=[-(cA*sG + sA*sB*cG), -(sA*sG - cA*sB*cG), -cB*cG];
+  const k = S.hasOrient ? 0.35 : 1; // light smoothing against sensor jitter
+  for(let i=0;i<3;i++) camDir[i]+= (f[i]-camDir[i])*k;
+  const n=Math.hypot(...camDir)||1;
+  S.yaw = Math.atan2(camDir[0], camDir[1])/r;          // degrees, clockwise from north
+  S.pitch = Math.asin(clamp(camDir[2]/n,-1,1))/r;      // degrees, up is positive
+  if(!S.hasOrient){ S.hasOrient=true; if(S.inGame && S.mode==='practice') spawnDrones(); } // re-place drones around where you're actually facing
+}
+function pxPerDeg(W,Hh){ return W/(W<Hh?42:62); } // rough horizontal field of view of a phone's rear camera in portrait / landscape
 async function enableOrientation(){
   try{ if(window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission==='function'){ const r=await DeviceOrientationEvent.requestPermission(); if(r!=='granted') return; } }catch(e){ return; }
   window.addEventListener('deviceorientation', onOrient);
@@ -464,13 +480,14 @@ function useShield(){
 // practice drones live at fixed compass directions; turning the phone pans them
 function spawnDrones(){ S.drones=[]; for(let i=0;i<4;i++) S.drones.push(newDrone()); }
 function newDrone(){
-  const spread = S.hasOrient?70:22;
-  return {yaw:S.yaw+(Math.random()*2-1)*spread, pitch:(Math.random()*2-1)*(S.hasOrient?15:10), vy:(Math.random()*2-1)*8, vp:(Math.random()*2-1)*4,
+  // with sensors: spread drones around you, but keep them near eye level; without: keep them on screen
+  const spread = S.hasOrient?55:14;
+  return {yaw:S.yaw+(Math.random()*2-1)*spread, pitch:(Math.random()*2-1)*(S.hasOrient?12:10), vy:(Math.random()*2-1)*8, vp:(Math.random()*2-1)*4,
     hp:40, alive:true, r:28, t:Math.random()*10, base:S.hasOrient?null:0};
 }
 function wrap180(a){ return ((a+540)%360)-180; }
-function droneScreen(d,m){ const ppd=m.W/CFG.FOV_DEG; const dy=wrap180(d.yaw-S.yaw), dp=d.pitch-S.pitch;
-  return {x:m.W/2 - dy*ppd, y:m.H/2 - dp*ppd + Math.sin(d.t*2)*6}; }
+function droneScreen(d,m){ const ppd=pxPerDeg(m.W,m.H); const dy=wrap180(d.yaw-S.yaw), dp=d.pitch-S.pitch;
+  return {x:m.W/2 + dy*ppd, y:m.H/2 - dp*ppd + Math.sin(d.t*2)*6}; }
 function burst(x,y,c,n){ for(let i=0;i<n;i++){ const a=Math.random()*6.28, s=60+Math.random()*240; S.parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:1,c}); } }
 
 // ---------- render loop ----------
